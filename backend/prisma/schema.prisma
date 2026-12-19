@@ -1,0 +1,977 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum RoleCode {
+  SUPER_ADMIN
+  DISTRICT_MANAGER
+  TALUKA_MANAGER
+  VILLAGE_AGENT
+  GROUP_LEADER
+  MEMBER
+  PENDING_MEMBER
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  NEEDS_INFORMATION
+  SUSPENDED
+}
+
+enum MembershipRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum GroupStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INACTIVE
+  EXITED
+  SUSPENDED
+}
+
+enum PenaltyType {
+  FIXED
+  DAILY
+  PERCENTAGE
+}
+
+enum PenaltyStatus {
+  CHARGED
+  PARTIALLY_COLLECTED
+  COLLECTED
+  WAIVED
+}
+
+enum DueStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  UPI
+  CHEQUE
+  OTHER
+}
+
+enum BankTransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  INTEREST_CREDIT
+  CHARGE
+  TRANSFER
+}
+
+enum ExpenseCategory {
+  SMS_CHARGE
+  MAINTENANCE_CHARGE
+  TRANSFER_CHARGE
+  TAX
+  OTHER_BANK_FEE
+  OPERATIONAL
+}
+
+enum LoanPurpose {
+  MEDICAL
+  EDUCATION
+  BUSINESS
+  AGRICULTURE
+  EMERGENCY
+  OTHER
+}
+
+enum InterestMethod {
+  FLAT
+  REDUCING_BALANCE
+  EMI
+  CUSTOM
+}
+
+enum LoanApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  DISBURSED
+  CANCELLED
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+}
+
+enum LoanStatus {
+  ACTIVE
+  CLOSED
+  DEFAULTED
+}
+
+enum ScheduleStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum LedgerAccountCategory {
+  MEMBER_SAVINGS_LIABILITY
+  CASH_BALANCE
+  BANK_BALANCE
+  OUTSTANDING_LOAN_PRINCIPAL
+  INTEREST_RECEIVABLE
+  PENALTY_RECEIVABLE
+  BANK_EXPENSES
+}
+
+enum LedgerEntryType {
+  DEBIT
+  CREDIT
+}
+
+enum ReceiptType {
+  SAVINGS
+  PENALTY
+  LOAN_REPAYMENT
+}
+
+// ==========================================
+// RBAC & USERS
+// ==========================================
+
+model Role {
+  id          Int              @id @default(autoincrement())
+  code        RoleCode         @unique
+  name        String           @db.VarChar(100)
+  description String?
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  users           User[]
+  permissions     RolePermission[]
+  roleAssignments RoleAssignment[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique @db.VarChar(100)
+  module      String           @db.VarChar(50)
+  description String?
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       Int @map("role_id")
+  permissionId Int @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id               Int            @id @default(autoincrement())
+  fullName         String         @map("full_name") @db.VarChar(150)
+  email            String?        @unique @db.VarChar(150)
+  phone            String?        @unique @db.VarChar(20)
+  address          String?
+  passwordHash     String         @map("password_hash") @db.VarChar(255)
+  roleId           Int            @map("role_id")
+  isActive         Boolean        @default(true) @map("is_active")
+  approvalStatus   ApprovalStatus @default(APPROVED) @map("approval_status")
+  otpVerified      Boolean        @default(false) @map("otp_verified")
+  requestedGroupId Int?           @map("requested_group_id")
+  lastLoginAt      DateTime?      @map("last_login_at")
+
+  // Geographic & organizational scoping
+  districtId Int? @map("district_id")
+  talukaId   Int? @map("taluka_id")
+  villageId  Int? @map("village_id")
+  groupId    Int? @map("group_id")
+  memberId   Int? @unique @map("member_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  role     Role      @relation(fields: [roleId], references: [id])
+  district District? @relation(fields: [districtId], references: [id])
+  taluka   Taluka?   @relation(fields: [talukaId], references: [id])
+  village  Village?  @relation(fields: [villageId], references: [id])
+  group    Group?    @relation(fields: [groupId], references: [id])
+  member   Member?   @relation(fields: [memberId], references: [id])
+
+  recordedSavingsPayments  SavingsPayment[]       @relation("SavingsPaymentRecorder")
+  waivedPenalties          Penalty[]              @relation("PenaltyWaiverApprover")
+  recordedBankTransactions BankTransaction[]      @relation("BankTransactionRecorder")
+  recordedInterestCredits  BankInterestCredit[]   @relation("InterestCreditRecorder")
+  loanApprovals            LoanApproval[]         @relation("LoanApprover")
+  recordedLoanRepayments   LoanRepayment[]        @relation("LoanRepaymentRecorder")
+  recordedTransactions     FinancialTransaction[] @relation("FinancialTxRecorder")
+  recordedExpenses         Expense[]              @relation("ExpenseRecorder")
+  issuedReceipts           Receipt[]              @relation("ReceiptIssuer")
+  notifications            Notification[]
+  auditLogs                AuditLog[]
+  userApprovals            UserApproval[]         @relation("ApprovalApplicant")
+  reviewedUserApprovals    UserApproval[]         @relation("ApprovalReviewer")
+  roleAssignments          RoleAssignment[]       @relation("AssignmentUser")
+  assignedRoles            RoleAssignment[]       @relation("AssignmentCreator")
+  revokedRoles             RoleAssignment[]       @relation("AssignmentRevoker")
+  membershipRequests       MembershipRequest[]    @relation("MembershipApplicant")
+  initiatedMemberships     MembershipRequest[]    @relation("MembershipRequester")
+  reviewedMemberships      MembershipRequest[]    @relation("MembershipReviewer")
+  createdInvitations       InvitationCode[]       @relation("InvitationCreator")
+
+  @@index([roleId])
+  @@index([approvalStatus])
+  @@index([districtId])
+  @@index([talukaId])
+  @@index([villageId])
+  @@index([groupId])
+  @@map("users")
+}
+
+// ==========================================
+// GEOGRAPHIC HIERARCHY
+// Gujarat -> District -> Taluka -> Village -> Group -> Members
+// ==========================================
+
+model District {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique @db.VarChar(20)
+  name      String   @unique @db.VarChar(120)
+  nameGu    String?  @map("name_gu") @db.VarChar(120)
+  nameHi    String?  @map("name_hi") @db.VarChar(120)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  talukas         Taluka[]
+  users           User[]
+  roleAssignments RoleAssignment[]
+
+  @@map("districts")
+}
+
+model Taluka {
+  id         Int      @id @default(autoincrement())
+  districtId Int      @map("district_id")
+  code       String   @unique @db.VarChar(20)
+  name       String   @db.VarChar(120)
+  nameGu     String?  @map("name_gu") @db.VarChar(120)
+  nameHi     String?  @map("name_hi") @db.VarChar(120)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  district        District         @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  villages        Village[]
+  users           User[]
+  roleAssignments RoleAssignment[]
+
+  @@unique([districtId, name])
+  @@index([districtId])
+  @@map("talukas")
+}
+
+model Village {
+  id        Int      @id @default(autoincrement())
+  talukaId  Int      @map("taluka_id")
+  code      String   @unique @db.VarChar(20)
+  name      String   @db.VarChar(120)
+  nameGu    String?  @map("name_gu") @db.VarChar(120)
+  nameHi    String?  @map("name_hi") @db.VarChar(120)
+  pinCode   String?  @map("pin_code") @db.VarChar(10)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  taluka          Taluka           @relation(fields: [talukaId], references: [id], onDelete: Restrict)
+  groups          Group[]
+  users           User[]
+  roleAssignments RoleAssignment[]
+
+  @@unique([talukaId, name])
+  @@index([talukaId])
+  @@map("villages")
+}
+
+// ==========================================
+// GROUPS, POLICIES & MEMBERS
+// ==========================================
+
+model Group {
+  id               Int         @id @default(autoincrement())
+  groupCode        String      @unique @map("group_code") @db.VarChar(30)
+  name             String      @db.VarChar(150)
+  villageId        Int         @map("village_id")
+  leaderMemberId   Int?        @map("leader_member_id")
+  registrationDate DateTime    @map("registration_date") @db.Date
+  status           GroupStatus @default(ACTIVE)
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  village               Village                @relation(fields: [villageId], references: [id], onDelete: Restrict)
+  leaderMember          Member?                @relation("GroupLeader", fields: [leaderMemberId], references: [id])
+  users                 User[]
+  memberships           GroupMembership[]
+  policies              GroupPolicy[]
+  savingsDues           SavingsDue[]
+  savingsPayments       SavingsPayment[]
+  penalties             Penalty[]
+  bankAccounts          BankAccount[]
+  bankTransactions      BankTransaction[]
+  bankInterestCredits   BankInterestCredit[]
+  loanApplications      LoanApplication[]
+  loans                 Loan[]
+  loanRepayments        LoanRepayment[]
+  financialTransactions FinancialTransaction[]
+  expenses              Expense[]
+  receipts              Receipt[]
+  roleAssignments       RoleAssignment[]
+  membershipRequests    MembershipRequest[]
+  invitationCodes       InvitationCode[]
+
+  @@index([villageId])
+  @@index([status])
+  @@map("groups")
+}
+
+model GroupPolicy {
+  id                      Int         @id @default(autoincrement())
+  groupId                 Int         @map("group_id")
+  monthlySavingsAmount    Decimal     @map("monthly_savings_amount") @db.Decimal(14, 2)
+  monthlyDueDay           Int         @map("monthly_due_day")
+  penaltyType             PenaltyType @map("penalty_type")
+  penaltyAmount           Decimal     @default(0) @map("penalty_amount") @db.Decimal(14, 2)
+  penaltyRate             Decimal     @default(0) @map("penalty_rate") @db.Decimal(7, 4)
+  gracePeriodDays         Int         @default(0) @map("grace_period_days")
+  maxPenaltyAmount        Decimal?    @map("max_penalty_amount") @db.Decimal(14, 2)
+  minSavingsMonthsForLoan Int         @default(12) @map("min_savings_months_for_loan")
+  maxLoanMultiplier       Decimal     @default(3) @map("max_loan_multiplier") @db.Decimal(7, 2)
+  defaultInterestRate     Decimal?    @map("default_interest_rate") @db.Decimal(7, 4)
+  allowedInterestMethods  String      @default("FLAT,REDUCING_BALANCE,EMI") @map("allowed_interest_methods") @db.VarChar(100)
+  effectiveFrom           DateTime    @default(now()) @map("effective_from")
+  isActive                Boolean     @default(true) @map("is_active")
+  createdAt               DateTime    @default(now()) @map("created_at")
+  updatedAt               DateTime    @updatedAt @map("updated_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, isActive])
+  @@map("group_policies")
+}
+
+model Member {
+  id            Int              @id @default(autoincrement())
+  memberCode    String           @unique @map("member_code") @db.VarChar(30)
+  fullName      String           @map("full_name") @db.VarChar(150)
+  contactNumber String           @map("contact_number") @db.VarChar(20)
+  address       String?
+  aadhaarLast4  String?          @map("aadhaar_last4") @db.VarChar(4)
+  joiningDate   DateTime         @map("joining_date") @db.Date
+  status        MembershipStatus @default(ACTIVE)
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  user                  User?
+  ledGroups             Group[]                @relation("GroupLeader")
+  memberships           GroupMembership[]
+  savingsDues           SavingsDue[]
+  savingsPayments       SavingsPayment[]
+  penalties             Penalty[]
+  interestAllocations   InterestAllocation[]
+  loanApplications      LoanApplication[]
+  loans                 Loan[]
+  loanRepayments        LoanRepayment[]
+  financialTransactions FinancialTransaction[]
+  receipts              Receipt[]
+
+  @@index([contactNumber])
+  @@index([status])
+  @@map("members")
+}
+
+model GroupMembership {
+  id          Int              @id @default(autoincrement())
+  groupId     Int              @map("group_id")
+  memberId    Int              @map("member_id")
+  joiningDate DateTime         @map("joining_date") @db.Date
+  exitDate    DateTime?        @map("exit_date") @db.Date
+  status      MembershipStatus @default(ACTIVE)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  group  Group  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Restrict)
+
+  @@unique([groupId, memberId])
+  @@index([groupId, status])
+  @@index([memberId])
+  @@map("group_memberships")
+}
+
+// ==========================================
+// MONTHLY SAVINGS & PENALTIES
+// ==========================================
+
+model SavingsDue {
+  id         Int       @id @default(autoincrement())
+  groupId    Int       @map("group_id")
+  memberId   Int       @map("member_id")
+  dueMonth   Int       @map("due_month")
+  dueYear    Int       @map("due_year")
+  amountDue  Decimal   @map("amount_due") @db.Decimal(14, 2)
+  amountPaid Decimal   @default(0) @map("amount_paid") @db.Decimal(14, 2)
+  dueDate    DateTime  @map("due_date") @db.Date
+  status     DueStatus @default(PENDING)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  group     Group            @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member    Member           @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  payments  SavingsPayment[]
+  penalties Penalty[]
+
+  @@unique([groupId, memberId, dueMonth, dueYear])
+  @@index([groupId, dueYear, dueMonth])
+  @@index([memberId, status])
+  @@map("savings_dues")
+}
+
+model SavingsPayment {
+  id              Int           @id @default(autoincrement())
+  savingsDueId    Int           @map("savings_due_id")
+  groupId         Int           @map("group_id")
+  memberId        Int           @map("member_id")
+  amount          Decimal       @db.Decimal(14, 2)
+  paymentDate     DateTime      @map("payment_date") @db.Date
+  paymentMethod   PaymentMethod @map("payment_method")
+  referenceNumber String?       @map("reference_number") @db.VarChar(100)
+  idempotencyKey  String?       @unique @map("idempotency_key") @db.VarChar(100)
+  receiptId       Int?          @unique @map("receipt_id")
+  recordedById    Int           @map("recorded_by_id")
+  notes           String?
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  savingsDue SavingsDue @relation(fields: [savingsDueId], references: [id], onDelete: Restrict)
+  group      Group      @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member     Member     @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  receipt    Receipt?   @relation(fields: [receiptId], references: [id])
+  recordedBy User       @relation("SavingsPaymentRecorder", fields: [recordedById], references: [id])
+
+  @@index([groupId, paymentDate])
+  @@index([memberId])
+  @@index([savingsDueId])
+  @@map("savings_payments")
+}
+
+model Penalty {
+  id                      Int           @id @default(autoincrement())
+  groupId                 Int           @map("group_id")
+  memberId                Int           @map("member_id")
+  savingsDueId            Int?          @map("savings_due_id")
+  loanRepaymentScheduleId Int?          @map("loan_repayment_schedule_id")
+  amountCharged           Decimal       @map("amount_charged") @db.Decimal(14, 2)
+  amountCollected         Decimal       @default(0) @map("amount_collected") @db.Decimal(14, 2)
+  amountWaived            Decimal       @default(0) @map("amount_waived") @db.Decimal(14, 2)
+  chargedDate             DateTime      @map("charged_date") @db.Date
+  status                  PenaltyStatus @default(CHARGED)
+  reason                  String?
+  waivedById              Int?          @map("waived_by_id")
+  waiverReason            String?       @map("waiver_reason")
+  waivedAt                DateTime?     @map("waived_at")
+  createdAt               DateTime      @default(now()) @map("created_at")
+  updatedAt               DateTime      @updatedAt @map("updated_at")
+
+  group                 Group                  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member                Member                 @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  savingsDue            SavingsDue?            @relation(fields: [savingsDueId], references: [id])
+  loanRepaymentSchedule LoanRepaymentSchedule? @relation(fields: [loanRepaymentScheduleId], references: [id])
+  waivedBy              User?                  @relation("PenaltyWaiverApprover", fields: [waivedById], references: [id])
+
+  @@index([groupId, status])
+  @@index([memberId, status])
+  @@map("penalties")
+}
+
+// ==========================================
+// BANKING, INTEREST & EXPENSES
+// ==========================================
+
+model BankAccount {
+  id            Int      @id @default(autoincrement())
+  groupId       Int      @map("group_id")
+  bankName      String   @map("bank_name") @db.VarChar(150)
+  branchName    String?  @map("branch_name") @db.VarChar(150)
+  accountNumber String   @map("account_number") @db.VarChar(50)
+  ifscCode      String   @map("ifsc_code") @db.VarChar(20)
+  accountType   String   @default("SAVINGS") @map("account_type") @db.VarChar(30)
+  isPrimary     Boolean  @default(false) @map("is_primary")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  group                 Group                  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  transactions          BankTransaction[]
+  interestCredits       BankInterestCredit[]
+  expenses              Expense[]
+  financialTransactions FinancialTransaction[]
+
+  @@unique([groupId, accountNumber])
+  @@index([groupId])
+  @@map("bank_accounts")
+}
+
+model BankTransaction {
+  id                     Int                 @id @default(autoincrement())
+  bankAccountId          Int                 @map("bank_account_id")
+  groupId                Int                 @map("group_id")
+  transactionType        BankTransactionType @map("transaction_type")
+  amount                 Decimal             @db.Decimal(14, 2)
+  transactionDate        DateTime            @map("transaction_date") @db.Date
+  referenceNumber        String?             @map("reference_number") @db.VarChar(100)
+  description            String?
+  isReconciled           Boolean             @default(false) @map("is_reconciled")
+  reconciledAt           DateTime?           @map("reconciled_at")
+  financialTransactionId Int?                @map("financial_transaction_id")
+  recordedById           Int                 @map("recorded_by_id")
+  createdAt              DateTime            @default(now()) @map("created_at")
+
+  bankAccount          BankAccount           @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  group                Group                 @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  financialTransaction FinancialTransaction? @relation(fields: [financialTransactionId], references: [id])
+  recordedBy           User                  @relation("BankTransactionRecorder", fields: [recordedById], references: [id])
+
+  @@index([bankAccountId, transactionDate])
+  @@index([groupId])
+  @@map("bank_transactions")
+}
+
+model BankInterestCredit {
+  id                     Int      @id @default(autoincrement())
+  bankAccountId          Int      @map("bank_account_id")
+  groupId                Int      @map("group_id")
+  periodStart            DateTime @map("period_start") @db.Date
+  periodEnd              DateTime @map("period_end") @db.Date
+  actualInterestCredited Decimal  @map("actual_interest_credited") @db.Decimal(14, 2)
+  isEstimated            Boolean  @default(false) @map("is_estimated")
+  creditedDate           DateTime @map("credited_date") @db.Date
+  referenceNumber        String?  @map("reference_number") @db.VarChar(100)
+  notes                  String?
+  recordedById           Int      @map("recorded_by_id")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  bankAccount BankAccount          @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+  group       Group                @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  recordedBy  User                 @relation("InterestCreditRecorder", fields: [recordedById], references: [id])
+  allocations InterestAllocation[]
+
+  @@index([bankAccountId, creditedDate])
+  @@index([groupId])
+  @@map("bank_interest_credits")
+}
+
+model InterestAllocation {
+  id                   Int      @id @default(autoincrement())
+  bankInterestCreditId Int      @map("bank_interest_credit_id")
+  memberId             Int      @map("member_id")
+  amountAllocated      Decimal  @map("amount_allocated") @db.Decimal(14, 2)
+  allocationMethod     String   @map("allocation_method") @db.VarChar(50)
+  allocatedAt          DateTime @default(now()) @map("allocated_at")
+
+  bankInterestCredit BankInterestCredit @relation(fields: [bankInterestCreditId], references: [id], onDelete: Cascade)
+  member             Member             @relation(fields: [memberId], references: [id], onDelete: Restrict)
+
+  @@unique([bankInterestCreditId, memberId])
+  @@index([memberId])
+  @@map("interest_allocations")
+}
+
+model Expense {
+  id                     Int             @id @default(autoincrement())
+  groupId                Int             @map("group_id")
+  bankAccountId          Int?            @map("bank_account_id")
+  category               ExpenseCategory
+  amount                 Decimal         @db.Decimal(14, 2)
+  expenseDate            DateTime        @map("expense_date") @db.Date
+  description            String?
+  referenceNumber        String?         @map("reference_number") @db.VarChar(100)
+  financialTransactionId Int?            @map("financial_transaction_id")
+  recordedById           Int             @map("recorded_by_id")
+  createdAt              DateTime        @default(now()) @map("created_at")
+
+  group                Group                 @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  bankAccount          BankAccount?          @relation(fields: [bankAccountId], references: [id])
+  financialTransaction FinancialTransaction? @relation(fields: [financialTransactionId], references: [id])
+  recordedBy           User                  @relation("ExpenseRecorder", fields: [recordedById], references: [id])
+
+  @@index([groupId, expenseDate])
+  @@index([category])
+  @@map("expenses")
+}
+
+// ==========================================
+// LOANS & REPAYMENTS
+// ==========================================
+
+model LoanApplication {
+  id                    Int                   @id @default(autoincrement())
+  applicationNumber     String                @unique @map("application_number") @db.VarChar(40)
+  groupId               Int                   @map("group_id")
+  memberId              Int                   @map("member_id")
+  purpose               LoanPurpose
+  purposeDetails        String?               @map("purpose_details")
+  requestedAmount       Decimal               @map("requested_amount") @db.Decimal(14, 2)
+  requestedTenureMonths Int                   @map("requested_tenure_months")
+  interestMethod        InterestMethod        @map("interest_method")
+  eligibilityPassed     Boolean               @default(false) @map("eligibility_passed")
+  eligibilityNotes      String?               @map("eligibility_notes")
+  status                LoanApplicationStatus @default(SUBMITTED)
+  appliedAt             DateTime              @default(now()) @map("applied_at")
+  createdAt             DateTime              @default(now()) @map("created_at")
+  updatedAt             DateTime              @updatedAt @map("updated_at")
+
+  group     Group          @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member    Member         @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  approvals LoanApproval[]
+  loan      Loan?
+
+  @@index([groupId, status])
+  @@index([memberId, status])
+  @@map("loan_applications")
+}
+
+model LoanApproval {
+  id                Int              @id @default(autoincrement())
+  loanApplicationId Int              @map("loan_application_id")
+  approvedById      Int              @map("approved_by_id")
+  decision          ApprovalDecision
+  approvedAmount    Decimal?         @map("approved_amount") @db.Decimal(14, 2)
+  interestRate      Decimal?         @map("interest_rate") @db.Decimal(7, 4)
+  tenureMonths      Int?             @map("tenure_months")
+  interestMethod    InterestMethod?  @map("interest_method")
+  remarks           String?
+  decidedAt         DateTime         @default(now()) @map("decided_at")
+
+  loanApplication LoanApplication @relation(fields: [loanApplicationId], references: [id], onDelete: Restrict)
+  approvedBy      User            @relation("LoanApprover", fields: [approvedById], references: [id])
+
+  @@index([loanApplicationId])
+  @@map("loan_approvals")
+}
+
+model Loan {
+  id                 Int            @id @default(autoincrement())
+  loanNumber         String         @unique @map("loan_number") @db.VarChar(40)
+  loanApplicationId  Int            @unique @map("loan_application_id")
+  groupId            Int            @map("group_id")
+  memberId           Int            @map("member_id")
+  principalAmount    Decimal        @map("principal_amount") @db.Decimal(14, 2)
+  interestRate       Decimal        @map("interest_rate") @db.Decimal(7, 4)
+  interestMethod     InterestMethod @map("interest_method")
+  tenureMonths       Int            @map("tenure_months")
+  disbursementDate   DateTime       @map("disbursement_date") @db.Date
+  disbursementMethod PaymentMethod  @map("disbursement_method")
+  status             LoanStatus     @default(ACTIVE)
+  closedAt           DateTime?      @map("closed_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  loanApplication       LoanApplication         @relation(fields: [loanApplicationId], references: [id], onDelete: Restrict)
+  group                 Group                   @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member                Member                  @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  schedules             LoanRepaymentSchedule[]
+  repayments            LoanRepayment[]
+  financialTransactions FinancialTransaction[]
+
+  @@index([groupId, status])
+  @@index([memberId, status])
+  @@map("loans")
+}
+
+model LoanRepaymentSchedule {
+  id                Int            @id @default(autoincrement())
+  loanId            Int            @map("loan_id")
+  installmentNumber Int            @map("installment_number")
+  dueDate           DateTime       @map("due_date") @db.Date
+  principalDue      Decimal        @map("principal_due") @db.Decimal(14, 2)
+  interestDue       Decimal        @map("interest_due") @db.Decimal(14, 2)
+  totalDue          Decimal        @map("total_due") @db.Decimal(14, 2)
+  principalPaid     Decimal        @default(0) @map("principal_paid") @db.Decimal(14, 2)
+  interestPaid      Decimal        @default(0) @map("interest_paid") @db.Decimal(14, 2)
+  penaltyPaid       Decimal        @default(0) @map("penalty_paid") @db.Decimal(14, 2)
+  status            ScheduleStatus @default(PENDING)
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  loan       Loan            @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  repayments LoanRepayment[]
+  penalties  Penalty[]
+
+  @@unique([loanId, installmentNumber])
+  @@index([loanId, status])
+  @@index([dueDate, status])
+  @@map("loan_repayment_schedules")
+}
+
+model LoanRepayment {
+  id                 Int           @id @default(autoincrement())
+  loanId             Int           @map("loan_id")
+  scheduleId         Int?          @map("schedule_id")
+  groupId            Int           @map("group_id")
+  memberId           Int           @map("member_id")
+  totalAmountPaid    Decimal       @map("total_amount_paid") @db.Decimal(14, 2)
+  principalComponent Decimal       @map("principal_component") @db.Decimal(14, 2)
+  interestComponent  Decimal       @map("interest_component") @db.Decimal(14, 2)
+  penaltyComponent   Decimal       @default(0) @map("penalty_component") @db.Decimal(14, 2)
+  paymentDate        DateTime      @map("payment_date") @db.Date
+  paymentMethod      PaymentMethod @map("payment_method")
+  referenceNumber    String?       @map("reference_number") @db.VarChar(100)
+  idempotencyKey     String?       @unique @map("idempotency_key") @db.VarChar(100)
+  receiptId          Int?          @unique @map("receipt_id")
+  recordedById       Int           @map("recorded_by_id")
+  notes              String?
+  createdAt          DateTime      @default(now()) @map("created_at")
+
+  loan       Loan                   @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  schedule   LoanRepaymentSchedule? @relation(fields: [scheduleId], references: [id])
+  group      Group                  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member     Member                 @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  receipt    Receipt?               @relation(fields: [receiptId], references: [id])
+  recordedBy User                   @relation("LoanRepaymentRecorder", fields: [recordedById], references: [id])
+
+  @@index([loanId, paymentDate])
+  @@index([groupId, paymentDate])
+  @@index([memberId])
+  @@map("loan_repayments")
+}
+
+// ==========================================
+// FINANCIAL LEDGER, RECEIPTS, NOTIFICATIONS & AUDIT
+// ==========================================
+
+model FinancialTransaction {
+  id                    Int                   @id @default(autoincrement())
+  transactionCode       String                @unique @map("transaction_code") @db.VarChar(50)
+  transactionDate       DateTime              @map("transaction_date")
+  groupId               Int                   @map("group_id")
+  memberId              Int?                  @map("member_id")
+  transactionType       String                @map("transaction_type") @db.VarChar(50)
+  accountCategory       LedgerAccountCategory @map("account_category")
+  entryType             LedgerEntryType       @map("entry_type")
+  amount                Decimal               @db.Decimal(14, 2)
+  paymentMethod         PaymentMethod?        @map("payment_method")
+  referenceNumber       String?               @map("reference_number") @db.VarChar(100)
+  description           String?
+  bankAccountId         Int?                  @map("bank_account_id")
+  loanId                Int?                  @map("loan_id")
+  isReversal            Boolean               @default(false) @map("is_reversal")
+  reversedTransactionId Int?                  @map("reversed_transaction_id")
+  recordedById          Int                   @map("recorded_by_id")
+  createdAt             DateTime              @default(now()) @map("created_at")
+
+  group               Group                  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member              Member?                @relation(fields: [memberId], references: [id])
+  bankAccount         BankAccount?           @relation(fields: [bankAccountId], references: [id])
+  loan                Loan?                  @relation(fields: [loanId], references: [id])
+  reversedTransaction FinancialTransaction?  @relation("TransactionReversal", fields: [reversedTransactionId], references: [id])
+  reversals           FinancialTransaction[] @relation("TransactionReversal")
+  recordedBy          User                   @relation("FinancialTxRecorder", fields: [recordedById], references: [id])
+  bankTransactions    BankTransaction[]
+  expenses            Expense[]
+
+  @@index([groupId, accountCategory, transactionDate])
+  @@index([memberId])
+  @@index([transactionType])
+  @@map("financial_transactions")
+}
+
+model Receipt {
+  id            Int         @id @default(autoincrement())
+  receiptNumber String      @unique @map("receipt_number") @db.VarChar(50)
+  groupId       Int         @map("group_id")
+  memberId      Int         @map("member_id")
+  receiptType   ReceiptType @map("receipt_type")
+  amount        Decimal     @db.Decimal(14, 2)
+  issuedAt      DateTime    @default(now()) @map("issued_at")
+  issuedById    Int         @map("issued_by_id")
+
+  group          Group           @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  member         Member          @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  issuedBy       User            @relation("ReceiptIssuer", fields: [issuedById], references: [id])
+  savingsPayment SavingsPayment?
+  loanRepayment  LoanRepayment?
+
+  @@index([groupId, issuedAt])
+  @@index([memberId])
+  @@map("receipts")
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  title     String   @db.VarChar(200)
+  message   String
+  type      String   @db.VarChar(50)
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String?  @map("entity_id") @db.VarChar(80)
+  oldValues  Json?    @map("old_values")
+  newValues  Json?    @map("new_values")
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ==========================================
+// HIERARCHICAL APPROVALS, ROLE ASSIGNMENTS & MEMBERSHIP REQUESTS
+// ==========================================
+
+model UserApproval {
+  id           Int            @id @default(autoincrement())
+  userId       Int            @map("user_id")
+  status       ApprovalStatus
+  reviewedById Int?           @map("reviewed_by_id")
+  reason       String?
+  notes        String?
+  reviewedAt   DateTime?      @map("reviewed_at")
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  user       User  @relation("ApprovalApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("ApprovalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("user_approvals")
+}
+
+model RoleAssignment {
+  id           Int              @id @default(autoincrement())
+  userId       Int              @map("user_id")
+  roleId       Int              @map("role_id")
+  districtId   Int?             @map("district_id")
+  talukaId     Int?             @map("taluka_id")
+  villageId    Int?             @map("village_id")
+  groupId      Int?             @map("group_id")
+  assignedById Int              @map("assigned_by_id")
+  status       AssignmentStatus @default(ACTIVE)
+  reason       String?
+  assignedAt   DateTime         @default(now()) @map("assigned_at")
+  revokedById  Int?             @map("revoked_by_id")
+  revokedAt    DateTime?        @map("revoked_at")
+  revokeReason String?          @map("revoke_reason")
+
+  user       User      @relation("AssignmentUser", fields: [userId], references: [id], onDelete: Cascade)
+  role       Role      @relation(fields: [roleId], references: [id])
+  district   District? @relation(fields: [districtId], references: [id])
+  taluka     Taluka?   @relation(fields: [talukaId], references: [id])
+  village    Village?  @relation(fields: [villageId], references: [id])
+  group      Group?    @relation(fields: [groupId], references: [id])
+  assignedBy User      @relation("AssignmentCreator", fields: [assignedById], references: [id])
+  revokedBy  User?     @relation("AssignmentRevoker", fields: [revokedById], references: [id])
+
+  @@index([userId, status])
+  @@index([roleId])
+  @@index([assignedById])
+  @@map("role_assignments")
+}
+
+model InvitationCode {
+  id          Int       @id @default(autoincrement())
+  code        String    @unique @db.VarChar(40)
+  groupId     Int       @map("group_id")
+  createdById Int       @map("created_by_id")
+  maxUses     Int       @default(50) @map("max_uses")
+  usedCount   Int       @default(0) @map("used_count")
+  expiresAt   DateTime? @map("expires_at")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  group              Group               @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy          User                @relation("InvitationCreator", fields: [createdById], references: [id])
+  membershipRequests MembershipRequest[]
+
+  @@index([groupId, isActive])
+  @@map("invitation_codes")
+}
+
+model MembershipRequest {
+  id               Int                     @id @default(autoincrement())
+  userId           Int                     @map("user_id")
+  groupId          Int                     @map("group_id")
+  invitationCodeId Int?                    @map("invitation_code_id")
+  requestType      String                  @default("SELF_REQUEST") @map("request_type") @db.VarChar(30)
+  status           MembershipRequestStatus @default(PENDING)
+  requestedById    Int?                    @map("requested_by_id")
+  reviewedById     Int?                    @map("reviewed_by_id")
+  rejectionReason  String?                 @map("rejection_reason")
+  requestedAt      DateTime                @default(now()) @map("requested_at")
+  reviewedAt       DateTime?               @map("reviewed_at")
+
+  user           User            @relation("MembershipApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  group          Group           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  invitationCode InvitationCode? @relation(fields: [invitationCodeId], references: [id], onDelete: SetNull)
+  requestedBy    User?           @relation("MembershipRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  reviewedBy     User?           @relation("MembershipReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([groupId, status])
+  @@map("membership_requests")
+}
