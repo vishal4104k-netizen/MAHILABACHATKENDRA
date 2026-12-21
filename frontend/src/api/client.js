@@ -2,8 +2,20 @@ import axios from 'axios';
 
 const TOKEN_KEY = 'gmbk_token';
 
+const rawApiBaseUrl = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  '/api'
+).trim();
+
+const normalizedBaseUrl = rawApiBaseUrl.replace(/\/+$/, '');
+const baseURL =
+  normalizedBaseUrl.startsWith('http') && !normalizedBaseUrl.endsWith('/api')
+    ? `${normalizedBaseUrl}/api`
+    : normalizedBaseUrl;
+
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  baseURL,
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json',

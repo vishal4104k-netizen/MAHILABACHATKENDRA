@@ -10,10 +10,22 @@ import { apiRateLimiter } from './middlewares/rateLimiter.js';
 
 const app = express();
 
+// Trust first proxy (Render/Vercel/Nginx) so express-rate-limit reads client IP accurately
+app.set('trust proxy', 1);
+
 app.use(helmet());
 app.use(
   cors({
-    origin: env.corsOrigin,
+    origin(origin, callback) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      const normalizedOrigin = origin.trim().replace(/\/+$/, '');
+      if (env.corsOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
   })
 );
@@ -23,6 +35,14 @@ app.use(express.urlencoded({ extended: true }));
 if (env.nodeEnv !== 'test') {
   app.use(morgan('dev'));
 }
+
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    service: 'Gujarat Mahila Bachat Kendra Management System API',
+    health: '/api/health',
+  });
+});
 
 app.use('/api', apiRateLimiter, apiRoutes);
 
